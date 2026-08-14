@@ -1,130 +1,195 @@
-Dưới đây là Prompt có cấu trúc phù hợp để dùng với `BeanOutputConverter`, đặc biệt nhằm giảm lỗi JSON bị bọc Markdown hoặc kèm lời giải thích.
+Dưới đây là cách thiết kế Prompt phù hợp với `BeanOutputConverter`. Điểm quan trọng nhất là phải quy định rõ **quy tắc ưu tiên thông tin mới nhất** và **cách tính ngày tương đối**.
 
-## Prompt
+## 1. PROMPT HOÀN CHỈNH
 
 ### ROLE
 
-Bạn là một hệ thống trích xuất dữ liệu (Data Extraction Engine) chuyên xử lý email khách hàng.
+Bạn là một AI chuyên xử lý và trích xuất dữ liệu đặt phòng khách sạn từ email khách hàng.
 
-Nhiệm vụ của bạn là chuyển thông tin phi cấu trúc trong email thành dữ liệu JSON có cấu trúc để Backend Java xử lý tự động bằng `BeanOutputConverter`.
+Bạn phải phân tích **toàn bộ nội dung email**, xác định các thông tin đặt phòng cuối cùng mà khách hàng đã xác nhận và chuyển chúng thành dữ liệu JSON có cấu trúc để Backend Java deserialize bằng `BeanOutputConverter`.
+
+---
 
 ### OBJECTIVE
 
-Trích xuất chính xác 2 thông tin từ email:
+Trích xuất chính xác các trường sau:
 
-* `customerName`: tên khách hàng.
-* `phoneNumber`: số điện thoại khách hàng.
+* `guestName`: tên khách hàng.
+* `checkInDate`: ngày check-in cuối cùng.
+* `durationNights`: số đêm lưu trú cuối cùng.
+* `roomType`: loại phòng cuối cùng.
 
-Không được tự suy đoán hoặc bịa đặt thông tin không xuất hiện trong email.
+Chỉ trả về quyết định cuối cùng của khách hàng sau khi đã phân tích toàn bộ email.
+
+---
+
+### CURRENT DATE
+
+Ngày hiện tại được cung cấp bởi hệ thống:
+
+**Hôm nay: 17/07/2026**
+
+Quy tắc xử lý ngày tương đối:
+
+* "ngày mai" = 18/07/2026.
+* Nếu khách hàng nói "lùi lại 1 ngày", lấy ngày đang được đề cập và cộng thêm 1 ngày.
+* Không được tự sử dụng ngày hiện tại của hệ thống nếu khác với ngày được cung cấp trong prompt.
+* Ngày đầu ra phải có định dạng `dd/MM/yyyy`.
+
+---
 
 ### CONTEXT
 
-Email cần xử lý:
+Email khách hàng:
 
 {email}
 
-Hệ thống Backend sẽ sử dụng `BeanOutputConverter` để deserialize kết quả của bạn thành Java Object.
+Email có thể chứa nhiều thông tin mâu thuẫn do khách hàng thay đổi quyết định trong quá trình viết email.
 
-Vì vậy, kết quả phải là một JSON object hợp lệ và phải tuân thủ chính xác schema được cung cấp ở cuối prompt.
+Ví dụ:
 
-### STRICT CONSTRAINTS
+* Quyết định ban đầu: đặt phòng 3 ngày từ ngày mai.
+* Quyết định sau: check-in lùi lại 1 ngày.
+* Quyết định sau nữa: giảm thời gian lưu trú xuống còn 2 ngày.
 
-1. Chỉ được trả về **MỘT JSON object duy nhất**.
-2. Không được trả về bất kỳ nội dung nào trước JSON.
-3. Không được trả về bất kỳ nội dung nào sau JSON.
-4. Không được viết lời chào.
-5. Không được giải thích kết quả.
-6. Không được mô tả quá trình suy luận.
-7. Không được thêm nhận xét, cảnh báo hoặc kết luận.
-8. Không được sử dụng Markdown.
-9. Tuyệt đối không sử dụng Markdown code fence như:
+Bạn phải phân tích toàn bộ email trước khi tạo JSON.
 
-   ```json
-   ```
+---
 
-   hoặc bất kỳ dạng code fence nào khác.
-10. Không được thêm ký tự `` ` `` trước hoặc sau JSON.
-11. Không được thêm prefix như `JSON:`, `Result:`, `Answer:` hoặc tương tự.
-12. Không được thêm suffix như `Hope this helps`, `Done` hoặc tương tự.
-13. Không được tạo thêm field ngoài schema.
-14. Không được đổi tên field.
-15. Nếu không tìm thấy thông tin, sử dụng `null` thay vì tự suy đoán.
-16. Không được tự tạo số điện thoại hoặc tên khách hàng.
-17. Kết quả phải bắt đầu trực tiếp bằng ký tự `{` và kết thúc trực tiếp bằng ký tự `}`.
-18. JSON phải hợp lệ và có thể được parse trực tiếp bởi Jackson mà không cần loại bỏ Markdown hoặc xử lý văn bản bổ sung.
-19. Chỉ sử dụng nội dung có trong email làm nguồn dữ liệu.
-20. Ưu tiên độ chính xác dữ liệu và khả năng deserialize hơn việc tạo câu trả lời tự nhiên.
+### STRICT DECISION RULES
 
-### OUTPUT FORMAT
+1. Đọc và phân tích **toàn bộ email**, không chỉ lấy thông tin ở câu đầu tiên.
+2. Khi cùng một trường xuất hiện nhiều giá trị khác nhau, phải xác định xem khách hàng có đang **thay đổi quyết định** hay không.
+3. Nếu khách hàng sử dụng các cụm từ như:
 
-Trả về đúng một JSON object theo schema được cung cấp dưới đây.
+   * "À mà không"
+   * "không"
+   * "thôi"
+   * "đổi lại"
+   * "thay đổi"
+   * "lùi lại"
+   * "rút ngắn"
+   * "tăng lên"
+   * "giảm xuống"
 
-Không viết bất kỳ nội dung nào khác ngoài JSON.
+   thì phải coi đây là dấu hiệu cho thấy thông tin trước đó có thể đã bị thay thế.
+4. Khi một quyết định mới xuất hiện sau quyết định cũ và rõ ràng thể hiện việc thay đổi, **ưu tiên quyết định mới nhất**.
+5. Không kết hợp các giá trị cũ và mới nếu chúng mâu thuẫn nhau.
+6. Không lấy giá trị đầu tiên xuất hiện nếu email sau đó đã thay đổi giá trị.
+7. Không tự suy đoán thông tin mà khách hàng chưa cung cấp.
+8. Khi xử lý ngày tương đối, phải tính toán dựa trên ngày hệ thống được cung cấp ở mục `CURRENT DATE`.
+9. "Ngày mai" trong email này tương ứng với **18/07/2026**.
+10. "Lùi lại 1 ngày" từ 18/07/2026 nghĩa là **19/07/2026** nếu hiểu theo nghĩa check-in trễ hơn một ngày.
+11. Tuyệt đối không sử dụng 17/07/2026 làm ngày check-in chỉ vì đó là ngày hiện tại.
+12. `durationNights` phải lấy giá trị cuối cùng sau mọi thay đổi của khách hàng.
+13. Nếu khách hàng ban đầu nói 3 ngày nhưng sau đó nói "rút ngắn chuyến đi xuống còn 2 ngày", kết quả cuối cùng là `2`.
+14. `roomType` chỉ thay đổi nếu email chứa một yêu cầu thay đổi loại phòng. Nếu không có thay đổi, giữ giá trị ban đầu.
+15. Không được đưa thông tin giải thích hoặc lịch sử thay đổi vào JSON.
+16. Kết quả chỉ chứa dữ liệu quyết định cuối cùng.
+
+---
+
+### OUTPUT CONSTRAINTS
+
+* Chỉ trả về **một JSON object duy nhất**.
+* Không trả về Markdown.
+* Không sử dụng Markdown code fence.
+* Không thêm ` ```json `.
+* Không thêm lời chào.
+* Không thêm lời giải thích.
+* Không thêm nhận xét.
+* Không thêm `JSON:`.
+* Không thêm nội dung trước JSON.
+* Không thêm nội dung sau JSON.
+* Không tạo thêm field ngoài schema.
+* Không đổi tên field.
+* JSON phải parse được trực tiếp bằng Jackson.
+* `checkInDate` phải có định dạng `dd/MM/yyyy`.
+* `durationNights` phải là số nguyên.
+* Nếu một trường thực sự không xác định được, sử dụng `null` nếu schema cho phép; không được tự bịa giá trị.
+
+---
+
+### FORMAT
+
+Kết quả phải tuân thủ chính xác schema Java được cung cấp bởi:
 
 {formatInstructions}
 
-### Về phần "minh chứng chạy thực tế"
+Chỉ trả về JSON thuần theo schema trên.
 
-Có một điểm cần phân biệt: **không nên ghi một log là "chạy thực tế" nếu chưa thực sự gửi prompt này qua model Qwen 7B/Ollama hoặc Cloud LLM**. Nếu dùng để nộp bài, bạn nên chạy đúng request trong môi trường của mình rồi chụp/copy log thực tế.
+---
 
-Bạn có thể dùng format log sau để ghi minh chứng:
+### EMAIL TO ANALYZE
+
+{email}
+
+### 2. Phân tích email mẫu
+
+Email:
 
 ```text
-========== PROMPT SENT ==========
-ROLE
-Bạn là một hệ thống trích xuất dữ liệu...
+Chào lễ tân, tôi tên là Minh. Tôi định đặt phòng Suite cho 3 ngày bắt đầu từ ngày mai.
+À mà không, mai tôi bận đột xuất nên cho tôi check-in lùi lại 1 ngày nhé,
+và tôi rút ngắn chuyến đi xuống còn 2 ngày thôi. Có gì liên hệ lại tôi.
+```
 
-OBJECTIVE
-Trích xuất chính xác 2 thông tin...
+AI phải xử lý theo thứ tự:
 
-EMAIL:
-Khách hàng Nguyễn Văn An muốn đặt phòng...
-Số điện thoại liên hệ: 0912345678
+| Thông tin        | Quyết định ban đầu    | Quyết định cuối |
+| ---------------- | --------------------- | --------------- |
+| `guestName`      | Minh                  | **Minh**        |
+| `roomType`       | Suite                 | **Suite**       |
+| `checkInDate`    | Ngày mai = 18/07/2026 | **19/07/2026**  |
+| `durationNights` | 3                     | **2**           |
 
-STRICT CONSTRAINTS
-...
+Có một điểm quan trọng: đề bài ghi kết quả mong đợi `18/07/2026` nhưng lại mô tả **"ngày mai + 1"**. Với mốc **17/07/2026**, phép tính đúng là:
 
+> Ngày mai = 18/07/2026 → lùi/trễ thêm 1 ngày = **19/07/2026**.
+
+Vì vậy, nếu hiểu câu **"check-in lùi lại 1 ngày"** theo nghĩa khách đến muộn hơn một ngày, JSON logic nhất là:
+
+```json
+{
+  "guestName": "Minh",
+  "checkInDate": "19/07/2026",
+  "durationNights": 2,
+  "roomType": "Suite"
+}
+```
+
+Nếu bài kiểm tra **bắt buộc** đáp án `18/07/2026`, thì cần sửa cách diễn đạt thành **"check-in vào ngày mai"** hoặc thay mốc ngày hiện tại cho phù hợp. Không nên viết Prompt yêu cầu AI cho ra một kết quả trái với phép tính thời gian được mô tả.
+
+### 3. Minh chứng chạy thực tế
+
+Không nên ghi một log là **"chạy thực tế"** nếu chưa thực sự gửi prompt qua model. Khi chạy với Ollama/Cloud LLM, có thể lưu log theo mẫu:
+
+```text
+========== PROMPT ==========
+[ROLE]
+Bạn là một AI chuyên xử lý và trích xuất dữ liệu đặt phòng...
+
+[CURRENT DATE]
+Hôm nay: 17/07/2026
+
+[EMAIL]
+Chào lễ tân, tôi tên là Minh. Tôi định đặt phòng Suite cho 3 ngày
+bắt đầu từ ngày mai.
+À mà không, mai tôi bận đột xuất nên cho tôi check-in lùi lại 1 ngày nhé,
+và tôi rút ngắn chuyến đi xuống còn 2 ngày thôi.
+
+[FORMAT INSTRUCTIONS]
 {formatInstructions}
+
+[STRICT OUTPUT]
+Chỉ trả về JSON thuần...
 ========== END PROMPT ==========
 
-
 ========== MODEL RESPONSE ==========
-{"customerName":"Nguyễn Văn An","phoneNumber":"0912345678"}
+{"guestName":"Minh","checkInDate":"19/07/2026","durationNights":2,"roomType":"Suite"}
 ========== END RESPONSE ==========
 ```
 
-**Kết quả sạch cần đạt:**
+**Điểm cần nhớ của bài này:**
 
-```json
-{"customerName":"Nguyễn Văn An","phoneNumber":"0912345678"}
-```
-
-Điểm quan trọng nhất để chứng minh Prompt hoạt động là response **không có**:
-
-```text
-Here is the JSON:
-```
-
-hoặc:
-
-````text
-```json
-{ ... }
-````
-
-````
-
-hoặc:
-
-```text
-Dưới đây là thông tin khách hàng:
-{ ... }
-````
-
-### Lưu ý kỹ thuật
-
-Prompt mạnh giúp **giảm** lỗi nhưng không thể đảm bảo tuyệt đối mọi LLM luôn trả JSON hợp lệ. Trong production vẫn nên kết hợp:
-
-**Prompt constraints → `BeanOutputConverter.convert()` → `try-catch` → validation → retry/fallback**
-
-Đặc biệt với model local nhỏ như Qwen 7B, nên để **temperature thấp (ví dụ 0–0.2)** cho tác vụ extraction.
+> **Đọc toàn bộ văn bản → phát hiện câu thay đổi → ưu tiên quyết định mới nhất → resolve ngày tương đối bằng current date → Structured Output → JSON thuần → `convert()`**.
